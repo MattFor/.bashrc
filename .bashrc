@@ -54,6 +54,17 @@ update() {
 
     command -v rustup >/dev/null 2>&1 && rustup update || true
 
+    # nvm's default Node would fall behind the system one: move it to the newest 24.x, carry the globals over.
+    if type nvm >/dev/null 2>&1; then
+        local old
+        old=$(nvm version default)
+        # A full version, not "24": services read the alias file as a path component.
+        nvm install 24 >/dev/null && nvm alias default "$(nvm version 24)" >/dev/null
+        [ "$old" = "$(nvm version default)" ] || nvm reinstall-packages "$old"
+        npm update -g || true
+    fi
+    command -v uv >/dev/null 2>&1 && uv tool upgrade --all || true
+
     # Polkit lets only the local desktop session update system flatpaks without a password; over ssh it refuses.
     if command -v flatpak >/dev/null 2>&1; then
         sudo flatpak update -y --system || true
@@ -1696,49 +1707,99 @@ virt() {
 virtup() { virt on; }
 virtdown() { virt off; }
 
-### Other useful commands
-
-a() {
-    local tu104 hyperx current target
-
-    tu104=$(pactl list sinks | awk '
-        /^Sink #/ { name="" }
-        /^[[:space:]]*Name:/ { name=$2 }
-        /^[[:space:]]*Description:/ {
-            desc=$0
-            sub(/^[^:]*:[[:space:]]*/, "", desc)
-            if (index(desc, "TU104 HD Audio Controller Digital Stereo (HDMI)") == 1)
-                print name
-        }
-    ' | head -n1)
-
-    hyperx=$(pactl list sinks | awk '
-        /^Sink #/ { name="" }
-        /^[[:space:]]*Name:/ { name=$2 }
-        /^[[:space:]]*Description:/ {
-            desc=$0
-            sub(/^[^:]*:[[:space:]]*/, "", desc)
-            if (index(desc, "HyperX Cloud III Analog Stereo") == 1)
-                print name
-        }
-    ' | head -n1)
-
-    current=$(pactl get-default-sink)
-
-    if [[ "$current" == "$tu104" ]]; then
-        target="$hyperx"
-        echo "Switching to HyperX Cloud III"
-    else
-        target="$tu104"
-        echo "Switching to TU104 HDMI"
+vm() {
+    local target="${1:-status}" action="${2:-}"
+    if command -v vmlab >/dev/null 2>&1; then
+        case "$target" in
+            "" | status | ls | list)
+                vmlab status
+                ;;
+            help | -h | --help)
+                cat <<'EOF'
+Usage:
+  vm [status|ls]                   show VM states
+  vm <mac|win|win10>               start VM and open its window (or attach if running)
+  vm <mac|win|win10> <cmd> [args]  run a vmlab command (start, stop, gui, ssh, sync, test, shot, input)
+  vm start <mac|win|win10> [--gui] start a VM (headless by default; waits for SSH)
+  vm gui <mac|win|win10>           open or attach to a VM window
+  vm stop [mac|win|win10|all]      shut down a VM (default: all)
+  vm ssh <mac|win> [cmd...]        open an SSH shell or run one command
+EOF
+                ;;
+            stop | down)
+                vmlab "${action:-all}" stop
+                ;;
+            start | up)
+                shift
+                local os="${1:-}"
+                [ -n "$os" ] || { printf '%s\n' "Usage: vm start <mac|win|win10> [--gui]" >&2; return 2; }
+                shift
+                vmlab "$os" start "$@"
+                ;;
+            gui | open | view)
+                [ -n "$action" ] || { printf '%s\n' "Usage: vm gui <mac|win|win10>" >&2; return 2; }
+                vmlab "$action" gui
+                ;;
+            ssh)
+                shift
+                local os="${1:-}"
+                [ -n "$os" ] || { printf '%s\n' "Usage: vm ssh <mac|win> [cmd...]" >&2; return 2; }
+                shift
+                vmlab "$os" ssh "$@"
+                ;;
+            mac | win | win10)
+                shift
+                if [ $# -eq 0 ]; then
+                    vmlab "$target" gui
+                else
+                    vmlab "$target" "$@"
+                fi
+                ;;
+            *)
+                vmlab "$@"
+                ;;
+        esac
+        return
     fi
 
-    pactl set-default-sink "$target"
-
-    pactl list short sink-inputs | cut -f1 | while read -r id; do
-        pactl move-sink-input "$id" "$target"
-    done
+    local vm_dir="${VM_DIR:-$HOME/vms}"
+    case "$target" in
+        status | ls | list)
+            command -v virsh >/dev/null 2>&1 && virsh -c qemu:///system list --all
+            [ -d "$vm_dir" ] && find "$vm_dir" -maxdepth 2 -name '*.conf' -printf 'quickemu: %f\n' 2>/dev/null
+            ;;
+        *)
+            if [ -f "$vm_dir/$target.conf" ] && command -v quickemu >/dev/null 2>&1; then
+                (cd "$vm_dir" && quickemu --vm "$target.conf" "${@:2}")
+            elif command -v virsh >/dev/null 2>&1; then
+                virsh -c qemu:///system start "$target"
+            else
+                printf '%s\n' "vm: neither vmlab nor virsh/quickemu found" >&2
+                return 1
+            fi
+            ;;
+    esac
 }
+
+_vm_complete() {
+    local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD - 1]}"
+    if [ "$COMP_CWORD" -eq 1 ]; then
+        mapfile -t COMPREPLY < <(compgen -W "status ls mac win win10 start stop gui ssh help" -- "$cur")
+    elif [ "$COMP_CWORD" -eq 2 ]; then
+        case "$prev" in
+            mac | win) mapfile -t COMPREPLY < <(compgen -W "gui start stop ssh sync test shot input" -- "$cur") ;;
+            win10) mapfile -t COMPREPLY < <(compgen -W "gui start stop" -- "$cur") ;;
+            stop | down) mapfile -t COMPREPLY < <(compgen -W "mac win win10 all" -- "$cur") ;;
+            start | up | gui | open | view) mapfile -t COMPREPLY < <(compgen -W "mac win win10" -- "$cur") ;;
+            ssh) mapfile -t COMPREPLY < <(compgen -W "mac win" -- "$cur") ;;
+        esac
+    fi
+}
+complete -F _vm_complete vm
+
+### Other useful commands
+
+a() { audio-toggle; }
 
 cc() {
     [[ $- == *i* ]] || {
@@ -2122,6 +2183,12 @@ export PATH="$HOME/.local/bin:$PATH"
 
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
+[ -d "$HOME/.mistral/bin" ] && export PATH="$HOME/.mistral/bin:$PATH"
+# Cursor copies only through xclip/wl-copy with a display set; cursor-clip sends its copy through tmux or OSC 52.
+if command -v cursor-clip >/dev/null; then
+    agent() { cursor-clip agent "$@"; }
+    cursor-agent() { cursor-clip cursor-agent "$@"; }
+fi
 export MANPATH="$HOME/.local/share/man:${MANPATH:-}"
 
 _dedupe_path() {
@@ -2165,11 +2232,4 @@ if [ ! -L "$HOME/.bashrc" ] && [ -f "$sync/.bashrc" ] && command -v bashrc-sync 
     ! cmp -s "$HOME/.bashrc" "$sync/.bashrc"; then
     printf 'bashrc: ~/.bashrc and the synced copy differ (bashrc-sync pull | push)\n' >&2
 fi
-# >>> Mistral >>>
-export PATH="/home/mattfor/.mistral/bin:$PATH"
-command -v mistral >/dev/null && eval "$(mistral --completions bash)"
-# <<< Mistral <<<
-
-
-# Added by Antigravity CLI installer
-export PATH="/home/mattfor/.local/bin:$PATH"
+command -v mistral >/dev/null 2>&1 && eval "$(mistral --completions bash)"
