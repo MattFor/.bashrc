@@ -1564,57 +1564,8 @@ ai() {
 
 ### Agent skills
 
-# Pick which agent skills Claude Code and Cursor load. Skill repos live in
-# ~/.claude/skill-library, `npx skills` installs in ~/.agents/skills; a mode
-# symlinks its set into ~/.claude/skills. New sessions pick up the change.
-# Cursor also always reads ~/.agents/skills, so those stay visible to it in every mode.
-declare -A SKILLMODES=(
-    [code]='ponytail mattpocock-skills security-audit tracker orchestrator logo-design'
-    [web]='ponytail mattpocock-skills security-audit claude-seo accessibility best-practices core-web-vitals performance seo web-quality-audit pagespeed-insights tracker orchestrator logo-design'
-    [superpowers]='superpowers mattpocock-skills security-audit tracker orchestrator'
-    [write]='humanizer diagram-design brag tracker orchestrator'
-    [red]='claude-red security-audit tracker orchestrator'
-    [all]='ponytail superpowers mattpocock-skills security-audit claude-seo accessibility best-practices core-web-vitals performance seo web-quality-audit pagespeed-insights humanizer diagram-design find-skills tracker orchestrator logo-design'
-)
-# Personal skills that belong in every mode come from SKILLMODES_EXTRA in ~/.config/secrets/env,
-# so this public file doesn't list them.
-if [ -n "${SKILLMODES_EXTRA:-}" ]; then
-    for _mode in "${!SKILLMODES[@]}"; do SKILLMODES[$_mode]+=" $SKILLMODES_EXTRA"; done
-    unset _mode
-fi
-
-skillmode() {
-    local lib=$HOME/.claude/skill-library agents=$HOME/.agents/skills dst=$HOME/.claude/skills
-    local mode=${1:-} link entry src
-
-    if [ -z "$mode" ]; then
-        printf 'Current mode: %s\n' "$(cat "$HOME/.claude/.skillmode" 2>/dev/null || printf 'none')"
-        printf 'Usage: skillmode <%s>\n' "$(printf '%s\n' "${!SKILLMODES[@]}" | sort | paste -sd '|')"
-        return 0
-    fi
-    if [ -z "${SKILLMODES[$mode]:-}" ]; then
-        printf 'Unknown mode: %s\n' "$mode" >&2
-        return 2
-    fi
-
-    # Only links into the two stores belong to skillmode; anything else in ~/.claude/skills is left alone.
-    for link in "$dst"/*; do
-        [ -L "$link" ] || continue
-        case $(readlink "$link") in "$lib"/* | "$agents"/*) rm -- "$link" ;; esac
-    done
-    for entry in ${SKILLMODES[$mode]}; do
-        src=$lib/$entry
-        [ -e "$src" ] || src=$agents/$entry
-        if [ -e "$src" ]; then
-            ln -sT -- "$src" "$dst/$entry"
-        else
-            printf 'Missing skill: %s\n' "$entry" >&2
-        fi
-    done
-    printf '%s\n' "$mode" >"$HOME/.claude/.skillmode"
-    printf '%s: %s\n' "$mode" "$(find "$dst" -maxdepth 1 -type l -printf '%f\n' | sort | paste -sd ' ')"
-}
-complete -W "${!SKILLMODES[*]}" skillmode
+# skillmode (a script on PATH) picks the skill set every coding agent loads; complete its modes.
+command -v skillmode >/dev/null && complete -W "$(skillmode --modes)" skillmode
 
 ### Bluetooth
 
@@ -1724,8 +1675,9 @@ Usage:
   vm <VM> <cmd> [args]             run a vmlab command (start, stop, gui, ssh, sync, test, shot, input)
   vm start <VM> [--gui]            start a VM (headless by default; waits for SSH)
   vm gui <VM>                      open or attach to a VM window
-  vm stop [VM|all]                 shut down a VM (default: all)
+  vm stop [VM|all]                 shut down a VM (default: all but kept ones; vmlab all stop --force: all)
   vm ssh <VM> [cmd...]             open an SSH shell or run one command (not win10)
+  vm <VM> keep 4h [reason]         keep it running; a VM unused for 30 minutes stops by itself
 VM: mac win win10 wayland hyprland systemd
 EOF
                 ;;
@@ -1790,9 +1742,9 @@ _vm_complete() {
         mapfile -t COMPREPLY < <(compgen -W "status ls mac win win10 wayland hyprland systemd start stop gui ssh help" -- "$cur")
     elif [ "$COMP_CWORD" -eq 2 ]; then
         case "$prev" in
-            mac | win) mapfile -t COMPREPLY < <(compgen -W "gui start stop ssh sync test shot input" -- "$cur") ;;
-            wayland | hyprland | systemd) mapfile -t COMPREPLY < <(compgen -W "gui start stop ssh sync test shot input create" -- "$cur") ;;
-            win10) mapfile -t COMPREPLY < <(compgen -W "gui start stop shot input" -- "$cur") ;;
+            mac | win) mapfile -t COMPREPLY < <(compgen -W "gui start stop keep ssh sync test shot input" -- "$cur") ;;
+            wayland | hyprland | systemd) mapfile -t COMPREPLY < <(compgen -W "gui start stop keep ssh sync test shot input create" -- "$cur") ;;
+            win10) mapfile -t COMPREPLY < <(compgen -W "gui start stop keep shot input" -- "$cur") ;;
             stop | down) mapfile -t COMPREPLY < <(compgen -W "mac win win10 wayland hyprland systemd all" -- "$cur") ;;
             start | up | gui | open | view) mapfile -t COMPREPLY < <(compgen -W "mac win win10 wayland hyprland systemd" -- "$cur") ;;
             ssh) mapfile -t COMPREPLY < <(compgen -W "mac win wayland hyprland systemd" -- "$cur") ;;
