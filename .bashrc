@@ -48,6 +48,8 @@ fi
 update() {
     if command -v xbps-install >/dev/null 2>&1; then
         sudo xbps-install -Syu || true
+        # A new ibus needs its patched XIM server rebuilt (no-op when it is current).
+        command -v ibus-x11-build >/dev/null 2>&1 && { ibus-x11-build || true; }
     elif type -P update >/dev/null; then
         command update || true
     fi
@@ -1718,12 +1720,13 @@ vm() {
                 cat <<'EOF'
 Usage:
   vm [status|ls]                   show VM states
-  vm <mac|win|win10>               start VM and open its window (or attach if running)
-  vm <mac|win|win10> <cmd> [args]  run a vmlab command (start, stop, gui, ssh, sync, test, shot, input)
-  vm start <mac|win|win10> [--gui] start a VM (headless by default; waits for SSH)
-  vm gui <mac|win|win10>           open or attach to a VM window
-  vm stop [mac|win|win10|all]      shut down a VM (default: all)
-  vm ssh <mac|win> [cmd...]        open an SSH shell or run one command
+  vm <VM>                          start VM and open its window (or attach if running)
+  vm <VM> <cmd> [args]             run a vmlab command (start, stop, gui, ssh, sync, test, shot, input)
+  vm start <VM> [--gui]            start a VM (headless by default; waits for SSH)
+  vm gui <VM>                      open or attach to a VM window
+  vm stop [VM|all]                 shut down a VM (default: all)
+  vm ssh <VM> [cmd...]             open an SSH shell or run one command (not win10)
+VM: mac win win10 wayland hyprland systemd
 EOF
                 ;;
             stop | down)
@@ -1732,22 +1735,22 @@ EOF
             start | up)
                 shift
                 local os="${1:-}"
-                [ -n "$os" ] || { printf '%s\n' "Usage: vm start <mac|win|win10> [--gui]" >&2; return 2; }
+                [ -n "$os" ] || { printf '%s\n' "Usage: vm start <VM> [--gui]" >&2; return 2; }
                 shift
                 vmlab "$os" start "$@"
                 ;;
             gui | open | view)
-                [ -n "$action" ] || { printf '%s\n' "Usage: vm gui <mac|win|win10>" >&2; return 2; }
+                [ -n "$action" ] || { printf '%s\n' "Usage: vm gui <VM>" >&2; return 2; }
                 vmlab "$action" gui
                 ;;
             ssh)
                 shift
                 local os="${1:-}"
-                [ -n "$os" ] || { printf '%s\n' "Usage: vm ssh <mac|win> [cmd...]" >&2; return 2; }
+                [ -n "$os" ] || { printf '%s\n' "Usage: vm ssh <VM> [cmd...]" >&2; return 2; }
                 shift
                 vmlab "$os" ssh "$@"
                 ;;
-            mac | win | win10)
+            mac | win | win10 | wayland | hyprland | systemd)
                 shift
                 if [ $# -eq 0 ]; then
                     vmlab "$target" gui
@@ -1784,14 +1787,15 @@ EOF
 _vm_complete() {
     local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD - 1]}"
     if [ "$COMP_CWORD" -eq 1 ]; then
-        mapfile -t COMPREPLY < <(compgen -W "status ls mac win win10 start stop gui ssh help" -- "$cur")
+        mapfile -t COMPREPLY < <(compgen -W "status ls mac win win10 wayland hyprland systemd start stop gui ssh help" -- "$cur")
     elif [ "$COMP_CWORD" -eq 2 ]; then
         case "$prev" in
             mac | win) mapfile -t COMPREPLY < <(compgen -W "gui start stop ssh sync test shot input" -- "$cur") ;;
-            win10) mapfile -t COMPREPLY < <(compgen -W "gui start stop" -- "$cur") ;;
-            stop | down) mapfile -t COMPREPLY < <(compgen -W "mac win win10 all" -- "$cur") ;;
-            start | up | gui | open | view) mapfile -t COMPREPLY < <(compgen -W "mac win win10" -- "$cur") ;;
-            ssh) mapfile -t COMPREPLY < <(compgen -W "mac win" -- "$cur") ;;
+            wayland | hyprland | systemd) mapfile -t COMPREPLY < <(compgen -W "gui start stop ssh sync test shot input create" -- "$cur") ;;
+            win10) mapfile -t COMPREPLY < <(compgen -W "gui start stop shot input" -- "$cur") ;;
+            stop | down) mapfile -t COMPREPLY < <(compgen -W "mac win win10 wayland hyprland systemd all" -- "$cur") ;;
+            start | up | gui | open | view) mapfile -t COMPREPLY < <(compgen -W "mac win win10 wayland hyprland systemd" -- "$cur") ;;
+            ssh) mapfile -t COMPREPLY < <(compgen -W "mac win wayland hyprland systemd" -- "$cur") ;;
         esac
     fi
 }

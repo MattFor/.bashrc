@@ -12,7 +12,7 @@ Makes life a lot easier.
 ## Requirements
 
 | Function / alias                               | Needs                                                                                                                                                                                                                                                                 |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `install`, `remove`, `removeoldkernels`        | `xbps`, `vkpurge`, `sudo` (Void only)                                                                                                                                                                                                                                 |
 | `update`                                       | `xbps` or an `update` command; `rustup`, `flatpak`, `nvm`, `uv` if installed                                                                                                                                                                                          |
 | `mvp`, `mvpr`                                  | `rsync`                                                                                                                                                                                                                                                               |
@@ -72,7 +72,7 @@ pkg install zoxide micro neovim bat fzf ripgrep w3m libxml2-utils curl jq rsync 
 ```
 
 | Missing     | From                                       | Get it                                                                                                                                                                                                                           |
-| ----------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|-------------|--------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `tea`       | apt, dnf, pacman                           | [Release binaries](https://gitea.com/gitea/tea/releases); Arch: AUR                                                                                                                                                              |
 | `tailscale` | apt, Termux                                | apt: `curl -fsSL https://tailscale.com/install.sh \| sh`; Termux: the static arm64 build from [pkgs.tailscale.com](https://pkgs.tailscale.com/stable/#static), `tailscaled` in userspace mode with its socket in `~/.tailscale/` |
 | `glow`      | Alpine (edge only), older Ubuntu           | [Release binaries](https://github.com/charmbracelet/glow/releases)                                                                                                                                                               |
@@ -86,7 +86,7 @@ pkg install zoxide micro neovim bat fzf ripgrep w3m libxml2-utils curl jq rsync 
 Parts that assume Void machines:
 
 | Part                                    | Elsewhere                                                                                                                                       |
-| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+|-----------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
 | `install`, `remove`, `removeoldkernels` | Defined only when `xbps-install` exists, so `install` stays coreutils' elsewhere                                                                |
 | `update`                                | Runs `xbps-install -Syu`, else an `update` command on `PATH`, then `rustup`, `flatpak`, nvm (Node 24) and `uv`; put your upgrade in `update`    |
 | `bt`, `virt` and their aliases          | Drive runit services (`/etc/sv`, `/var/service`, `sv`); on systemd start them with `systemctl` (`virt` starts the daemons itself without runit) |
