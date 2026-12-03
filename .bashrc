@@ -50,6 +50,8 @@ update() {
         sudo xbps-install -Syu || true
         # A new ibus needs its patched XIM server rebuilt (no-op when it is current).
         command -v ibus-x11-build >/dev/null 2>&1 && { ibus-x11-build || true; }
+        # A new xfce4-panel needs its synced tasklist plugin rebuilt (no-op when it is current).
+        command -v xfce4-tasklist-build >/dev/null 2>&1 && { xfce4-tasklist-build || true; }
     elif type -P update >/dev/null; then
         command update || true
     fi
