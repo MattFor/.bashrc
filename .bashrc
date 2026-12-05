@@ -19,10 +19,26 @@ s="$sync"
 # Terminal
 export TERM=xterm-256color
 
-# Load secrets
+# Load secrets as variables of this shell only: no command started from it inherits them.
 if [ -f "$HOME/.config/secrets/env" ]; then
     source "$HOME/.config/secrets/env"
+    while read -r _n; do export -n "$_n"; done < <(sed -nE 's/^[[:space:]]*export[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' "$HOME/.config/secrets/env")
+    unset _n
 fi
+
+# _secret NAME: one value from ~/.config/secrets/env, read when a function needs it, so a changed file counts at once.
+# The subshell keeps the rest of the file out of this shell; the shell's own variable answers when the file lacks it.
+# Interactive shells only: an agent's tool shell has this function too and must not print a value.
+_secret() (
+    [[ $- == *i* ]] || { echo '_secret: interactive shells only' >&2; exit 3; }
+    [[ ${1:-} =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || exit 2
+    # shellcheck source=/dev/null
+    [ -r "$HOME/.config/secrets/env" ] && . "$HOME/.config/secrets/env" >/dev/null 2>&1
+    printf '%s' "${!1:-}"
+)
+
+# Android has no /etc/hostname, so the phone keeps mood's machine name in the secrets file.
+mood() { MOOD_HOST=$(_secret MOOD_HOST) command mood "$@"; }
 
 ### System utilities
 
@@ -67,13 +83,32 @@ update() {
         [ "$old" = "$(nvm version default)" ] || nvm reinstall-packages "$old"
         npm update -g || true
     fi
+    # npm MCP servers start from ~/.local; only this refreshes them, never an agent start.
+    command -v agent-parity >/dev/null 2>&1 && { agent-parity mcp install || true; }
     command -v uv >/dev/null 2>&1 && uv tool upgrade --all || true
+    command -v pipx >/dev/null 2>&1 && pipx upgrade-all || true
+    command -v bun >/dev/null 2>&1 && bun upgrade || true
+    # webshot's browser: Playwright's headless Chromium; webshot takes the newest build it finds.
+    if [ -d "$HOME/.cache/ms-playwright" ] && command -v npx >/dev/null 2>&1; then
+        npx -y playwright@latest install --only-shell chromium || true
+    fi
+
+    # Agent CLIs with their own updater; Codex and Vibe came with npm and uv above.
+    local b
+    for b in claude copilot cursor-agent agy; do
+        if command -v "$b" >/dev/null 2>&1; then "$b" update || true; fi
+    done
 
     # Polkit lets only the local desktop session update system flatpaks without a password; over ssh it refuses.
     if command -v flatpak >/dev/null 2>&1; then
         sudo flatpak update -y --system || true
         flatpak update -y --user || true
     fi
+
+    # Apps from GitHub releases or own forks that no package manager covers; each does nothing when current.
+    for b in rustdesk-update obsidian-update flameshot-update; do
+        if command -v "$b" >/dev/null 2>&1; then "$b" || true; fi
+    done
 }
 
 mvp() {
@@ -778,8 +813,9 @@ gitrepo() {
     fi
 
     local repo="$1"
-    local codeberg_user=${CODEBERG_USER:-}
-    local github_user=${GITHUB_USER:-}
+    local codeberg_user github_user
+    codeberg_user=$(_secret CODEBERG_USER)
+    github_user=$(_secret GITHUB_USER)
     if [ -z "$codeberg_user" ] || [ -z "$github_user" ]; then
         printf '%s\n' "Set CODEBERG_USER and GITHUB_USER in ~/.config/secrets/env first." >&2
         return 1
@@ -1014,7 +1050,7 @@ rpi-up() {
 
     tar -c -C "$(dirname -- "$src")" -- "$(basename -- "$src")" \
         | _progress -s "$(du -sb -- "$src" | cut -f1)" \
-        | $___rel_ssh "mkdir -p -- $(printf '%q' "$dest") && tar -x -C $(printf '%q' "$dest")"
+        | rpi "mkdir -p -- $(printf '%q' "$dest") && tar -x -C $(printf '%q' "$dest")"
 }
 
 rpi-dl() {
@@ -1029,13 +1065,13 @@ rpi-dl() {
 
     mkdir -p -- "$dest" || return 1
 
-    $___rel_ssh "cd $(printf '%q' "$(dirname -- "$src")") && tar -c -- $(printf '%q' "$(basename -- "$src")")" </dev/null \
+    rpi "cd $(printf '%q' "$(dirname -- "$src")") && tar -c -- $(printf '%q' "$(basename -- "$src")")" </dev/null \
         | _progress \
         | tar -x -C "$dest"
 }
 
 rpi-ls() {
-    $___rel_ssh "ls -- $(printf '%q' "${1:-.}")"
+    rpi "ls -- $(printf '%q' "${1:-.}")"
 }
 
 _tar_from_stdin() {
@@ -1889,24 +1925,30 @@ alias lt='e leetcode.nvim'
 alias qr="zbarimg -q --raw"
 # Functions, not aliases: an unset variable would leave the rest of the line to run locally.
 function torus {
-    [ -n "${___name:-}" ] || {
+    local ssh_cmd
+    ssh_cmd=$(_secret ___name)
+    [ -n "$ssh_cmd" ] || {
         printf '%s\n' "Set ___name in ~/.config/secrets/env first." >&2
         return 2
     }
-    $___name "$@"
+    $ssh_cmd "$@"
 }
 function rpi {
-    [ -n "${___rel_ssh:-}" ] || {
+    local ssh_cmd
+    ssh_cmd=$(_secret ___rel_ssh)
+    [ -n "$ssh_cmd" ] || {
         printf '%s\n' "Set ___rel_ssh in ~/.config/secrets/env first." >&2
         return 2
     }
-    $___rel_ssh "$@"
+    $ssh_cmd "$@"
 }
 
 function rpi-raw {
-    local target=${RPI_SSH_TARGET:-}
-    local key=${RPI_SSH_KEY:-}
-    local port=${RPI_SSH_PORT:-22}
+    local target key port
+    target=$(_secret RPI_SSH_TARGET)
+    key=$(_secret RPI_SSH_KEY)
+    port=$(_secret RPI_SSH_PORT)
+    port=${port:-22}
     if [ -z "$target" ]; then
         printf '%s\n' "Set RPI_SSH_TARGET in ~/.config/secrets/env first." >&2
         return 2
@@ -1930,8 +1972,9 @@ else
     _ts_proxy="ProxyCommand=tailscale nc %h %p"
 fi
 
-# tssh [host|user@host] [command...]. With no host it lists the Tailscale machines to pick
+# tssh [N|host|user@host] [command...]. With no host it lists the Tailscale machines to pick
 # from by number or name; enter takes TSSH_PEER_<THIS HOST> from ~/.config/secrets/env.
+# N picks line N of that list (sorted by name, this machine left out).
 tssh() {
     local target=${1:-}
     shift || true
@@ -1946,7 +1989,8 @@ tssh() {
         local local_host map_name default choice i
         local_host=$(hostname | cut -d. -f1 | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9_]/_/g')
         map_name="TSSH_PEER_${local_host}"
-        default=${!map_name:-${TSSH_DEFAULT_TARGET:-}}
+        default=$(_secret "$map_name")
+        default=${default:-$(_secret TSSH_DEFAULT_TARGET)}
         if [ "${#peers[@]}" -eq 0 ] && [ -z "$default" ]; then
             printf 'Usage: tssh <host|user@host> [command...]\n' >&2
             return 2
@@ -1957,12 +2001,17 @@ tssh() {
                 "$([ -n "$default" ] && { [ "${default#*@}" = "$name" ] || [ "${default#*@}" = "$ip" ]; } && echo '  ← enter')"
         done
         read -rp "connect to: " choice || return 1
-        choice=${choice:-$default}
-        if [[ $choice =~ ^[0-9]+$ ]] && [ "$choice" -ge 1 ] && [ "$choice" -le "${#peers[@]}" ]; then
-            read -r choice _ <<<"${peers[choice - 1]}"
+        target=${choice:-$default}
+        [ -n "$target" ] || return 1
+    fi
+
+    # A number is that line of the list, so `tssh 1` works without the prompt.
+    if [[ $target =~ ^[0-9]+$ ]]; then
+        if [ "$target" -lt 1 ] || [ "$target" -gt "${#peers[@]}" ]; then
+            printf 'tssh: no machine %s; run tssh alone for the list\n' "$target" >&2
+            return 2
         fi
-        [ -n "$choice" ] || return 1
-        target=$choice
+        read -r target _ <<<"${peers[target - 1]}"
     fi
 
     for line in "${peers[@]}"; do
@@ -1977,9 +2026,11 @@ tssh() {
         ssh -p 8022 -o StrictHostKeyChecking=accept-new -o "$_ts_proxy" "$host_ip" "$@"
         return
     fi
+    local u
+    u=$(_secret TSSH_USER)
     case "$target" in
         *@*) ;;
-        *) target="${TSSH_USER:-${USER:-}}@$target" ;;
+        *) target="${u:-${USER:-}}@$target" ;;
     esac
     # Plain ssh through `tailscale nc` reaches the same Tailscale SSH server and also works in userspace mode.
     ssh -o StrictHostKeyChecking=accept-new -o "$_ts_proxy" "$target" "$@"
@@ -1989,13 +2040,14 @@ tssh() {
 # through `tailscale nc`. A phone (android) has no Tailscale SSH server; Termux's sshd listens on 8022.
 # Like tssh, a host given without user@ logs in as TSSH_USER.
 _trsync() {
-    local arg host port='' user=''
+    local arg host port='' user='' u
+    u=$(_secret TSSH_USER)
     for arg; do
         case $arg in
             -*) ;;
             *:*)
                 host=${arg%%:*}
-                [[ $host == *@* ]] || user=${TSSH_USER:-${USER:-}}
+                [[ $host == *@* ]] || user=${u:-${USER:-}}
                 host=${host#*@}
                 if tailscale status --self=false 2>/dev/null |
                     awk -v h="$host" '($1 == h || $2 == h) && $4 == "android" { found = 1 } END { exit !found }'; then
