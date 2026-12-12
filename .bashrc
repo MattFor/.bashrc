@@ -106,7 +106,7 @@ update() {
     fi
 
     # Apps from GitHub releases or own forks that no package manager covers; each does nothing when current.
-    for b in rustdesk-update obsidian-update flameshot-update; do
+    for b in rustdesk-update obsidian-update flameshot-update xfce4-notes-update; do
         if command -v "$b" >/dev/null 2>&1; then "$b" || true; fi
     done
 }
