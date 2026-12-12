@@ -4,8 +4,9 @@
 [[ $- != *i* ]] && return
 
 # History
-HISTSIZE=1000000
-HISTFILESIZE=2000000
+# Exported: a child bash without this file (--norc, --rcfile) would cut the history file to 500 lines.
+export HISTSIZE=1000000
+export HISTFILESIZE=2000000
 # Keep credentials out of the (huge) history file; a leading space also skips a line.
 # HISTIGNORE is colon-separated and can't escape a colon, so `?` stands in for one.
 HISTCONTROL=ignoreboth
