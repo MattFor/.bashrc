@@ -65,6 +65,10 @@ fi
 update() {
     if command -v xbps-install >/dev/null 2>&1; then
         sudo xbps-install -Syu || true
+        # cdrtools' install script gives these root capabilities back on every update.
+        for f in /usr/bin/cdrecord /usr/bin/cdda2wav /usr/bin/readcd; do
+            [ -n "$(getcap "$f" 2>/dev/null)" ] && sudo setcap -r "$f"
+        done
         # A new ibus needs its patched XIM server rebuilt (no-op when it is current).
         command -v ibus-x11-build >/dev/null 2>&1 && { ibus-x11-build || true; }
         # A new xfce4-panel needs its synced tasklist plugin rebuilt (no-op when it is current).
@@ -104,10 +108,16 @@ update() {
     if command -v flatpak >/dev/null 2>&1; then
         sudo flatpak update -y --system || true
         flatpak update -y --user || true
+        # Flatpak picks the GL extension of the loaded NVIDIA driver; fetch the new driver's now, or apps started at the next login draw blank.
+        local nv
+        nv=$(xbps-query -p pkgver nvidia 2>/dev/null); nv=${nv#nvidia-}; nv=${nv%_*}
+        if [ -n "$nv" ] && ! flatpak info --system "org.freedesktop.Platform.GL.nvidia-${nv//./-}" >/dev/null 2>&1; then
+            sudo flatpak install -y --system flathub "org.freedesktop.Platform.GL.nvidia-${nv//./-}" || true
+        fi
     fi
 
     # Apps from GitHub releases or own forks that no package manager covers; each does nothing when current.
-    for b in rustdesk-update obsidian-update flameshot-update xfce4-notes-update; do
+    for b in rustdesk-update obsidian-update flameshot-update xfce4-notes-update millennium-update; do
         if command -v "$b" >/dev/null 2>&1; then "$b" || true; fi
     done
 }
@@ -1717,7 +1727,7 @@ Usage:
   vm stop [VM|all]                 shut down a VM (default: all but kept ones; vmlab all stop --force: all)
   vm ssh <VM> [cmd...]             open an SSH shell or run one command (not win10)
   vm <VM> keep 4h [reason]         keep it running; a VM unused for 30 minutes stops by itself
-VM: mac win win10 wayland hyprland systemd
+VM: mac win win10 wayland hyprland systemd kde ubuntu cinnamon alpine
 EOF
                 ;;
             stop | down)
@@ -1741,7 +1751,7 @@ EOF
                 shift
                 vmlab "$os" ssh "$@"
                 ;;
-            mac | win | win10 | wayland | hyprland | systemd)
+            mac | win | win10 | wayland | hyprland | systemd | kde | ubuntu | cinnamon | alpine)
                 shift
                 if [ $# -eq 0 ]; then
                     vmlab "$target" gui
@@ -1778,13 +1788,13 @@ EOF
 _vm_complete() {
     local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD - 1]}"
     if [ "$COMP_CWORD" -eq 1 ]; then
-        mapfile -t COMPREPLY < <(compgen -W "status ls mac win win10 wayland hyprland systemd start stop gui ssh help" -- "$cur")
+        mapfile -t COMPREPLY < <(compgen -W "status ls mac win win10 wayland hyprland systemd kde ubuntu cinnamon alpine start stop gui ssh help" -- "$cur")
     elif [ "$COMP_CWORD" -eq 2 ]; then
         case "$prev" in
             mac | win) mapfile -t COMPREPLY < <(compgen -W "gui start stop keep ssh sync test shot input" -- "$cur") ;;
-            wayland | hyprland | systemd) mapfile -t COMPREPLY < <(compgen -W "gui start stop keep ssh sync test shot input create" -- "$cur") ;;
+            wayland | hyprland | systemd | kde | ubuntu | cinnamon | alpine) mapfile -t COMPREPLY < <(compgen -W "gui start stop keep ssh sync test shot input create" -- "$cur") ;;
             win10) mapfile -t COMPREPLY < <(compgen -W "gui start stop keep shot input" -- "$cur") ;;
-            stop | down) mapfile -t COMPREPLY < <(compgen -W "mac win win10 wayland hyprland systemd all" -- "$cur") ;;
+            stop | down) mapfile -t COMPREPLY < <(compgen -W "mac win win10 wayland hyprland systemd kde ubuntu cinnamon alpine all" -- "$cur") ;;
             start | up | gui | open | view) mapfile -t COMPREPLY < <(compgen -W "mac win win10 wayland hyprland systemd" -- "$cur") ;;
             ssh) mapfile -t COMPREPLY < <(compgen -W "mac win wayland hyprland systemd" -- "$cur") ;;
         esac
