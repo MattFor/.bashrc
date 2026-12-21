@@ -1091,7 +1091,7 @@ rpi-dl() {
 
     rpi "cd $(printf '%q' "$(dirname -- "$src")") && tar -c -- $(printf '%q' "$(basename -- "$src")")" </dev/null \
         | _progress \
-        | tar -x -C "$dest"
+        | tar -x -C "$dest" -- "$(basename -- "$src")" # only the asked name: the far side builds the archive
 }
 
 rpi-ls() {
