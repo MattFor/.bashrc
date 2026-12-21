@@ -117,8 +117,9 @@ update() {
         fi
     fi
     # webshot's browser: Playwright's headless Chromium; webshot takes the newest build it finds.
+    # Only a release that has been out for a week runs, so a hijacked one has time to be pulled.
     if [ -d "$HOME/.cache/ms-playwright" ] && command -v npx >/dev/null 2>&1; then
-        npx -y playwright@latest install --only-shell chromium || true
+        npx -y --min-release-age=7 playwright@latest install --only-shell chromium || true
     fi
 
     # Agent CLIs with their own updater; Codex and Vibe came with npm and uv above.
