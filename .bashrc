@@ -92,7 +92,18 @@ update() {
     command -v agent-parity >/dev/null 2>&1 && { agent-parity mcp install || true; }
     command -v uv >/dev/null 2>&1 && uv tool upgrade --all || true
     command -v pipx >/dev/null 2>&1 && pipx upgrade-all || true
-    command -v bun >/dev/null 2>&1 && bun upgrade || true
+    # bun upgrade hits api.github.com; use gh's token when logged in so anonymous rate limits do not fail it.
+    if command -v bun >/dev/null 2>&1; then
+        local gh_tok="${GITHUB_TOKEN:-}"
+        if [ -z "$gh_tok" ] && command -v gh >/dev/null 2>&1; then
+            gh_tok=$(gh auth token 2>/dev/null || true)
+        fi
+        if [ -n "$gh_tok" ]; then
+            GITHUB_TOKEN="$gh_tok" bun upgrade || true
+        else
+            bun upgrade || true
+        fi
+    fi
     # webshot's browser: Playwright's headless Chromium; webshot takes the newest build it finds.
     if [ -d "$HOME/.cache/ms-playwright" ] && command -v npx >/dev/null 2>&1; then
         npx -y playwright@latest install --only-shell chromium || true
