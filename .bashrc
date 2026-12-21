@@ -904,11 +904,10 @@ gitremake() {
     git add -A || return 1
     git commit --no-verify -m "$message" || return 1
 
-    git branch --format='%(refname:short)' \
-        | while IFS= read -r branch; do
-            [[ "$branch" == "$temp_branch" ]] && continue
-            git branch -D "$branch" || exit 1
-        done
+    while IFS= read -r branch; do
+        [[ "$branch" == "$temp_branch" ]] && continue
+        git branch -D "$branch" || return 1
+    done < <(git branch --format='%(refname:short)')
 
     git branch -m "$new_branch" || return 1
 
