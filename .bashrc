@@ -69,6 +69,18 @@ update() {
         for f in /usr/bin/cdrecord /usr/bin/cdda2wav /usr/bin/readcd; do
             [ -n "$(getcap "$f" 2>/dev/null)" ] && sudo setcap -r "$f"
         done
+        # Polkit lets only the local desktop session update system flatpaks without a password; over ssh it refuses.
+        if command -v flatpak >/dev/null 2>&1; then
+            sudo flatpak update -y --system || true
+            # Flatpak picks the GL extension of the loaded NVIDIA driver; fetch the new driver's now, or apps started at the next login draw blank.
+            local nv
+            nv=$(xbps-query -p pkgver nvidia 2>/dev/null); nv=${nv#nvidia-}; nv=${nv%_*}
+            if [ -n "$nv" ] && ! flatpak info --system "org.freedesktop.Platform.GL.nvidia-${nv//./-}" >/dev/null 2>&1; then
+                sudo flatpak install -y --system flathub "org.freedesktop.Platform.GL.nvidia-${nv//./-}" || true
+            fi
+        fi
+        # End sudo's ticket: every step below runs third-party build and install scripts in this terminal.
+        sudo -k
         # A new ibus needs its patched XIM server rebuilt (no-op when it is current).
         command -v ibus-x11-build >/dev/null 2>&1 && { ibus-x11-build || true; }
         # A new xfce4-panel needs its synced tasklist plugin rebuilt (no-op when it is current).
@@ -90,7 +102,7 @@ update() {
     fi
     # npm MCP servers start from ~/.local; only this refreshes them, never an agent start.
     command -v agent-parity >/dev/null 2>&1 && { agent-parity mcp install || true; }
-    command -v uv >/dev/null 2>&1 && uv tool upgrade --all || true
+    command -v uv >/dev/null 2>&1 && { uv self update || true; uv tool upgrade --all || true; }
     command -v pipx >/dev/null 2>&1 && pipx upgrade-all || true
     # bun upgrade hits api.github.com; use gh's token when logged in so anonymous rate limits do not fail it.
     if command -v bun >/dev/null 2>&1; then
@@ -115,20 +127,10 @@ update() {
         if command -v "$b" >/dev/null 2>&1; then "$b" update || true; fi
     done
 
-    # Polkit lets only the local desktop session update system flatpaks without a password; over ssh it refuses.
-    if command -v flatpak >/dev/null 2>&1; then
-        sudo flatpak update -y --system || true
-        flatpak update -y --user || true
-        # Flatpak picks the GL extension of the loaded NVIDIA driver; fetch the new driver's now, or apps started at the next login draw blank.
-        local nv
-        nv=$(xbps-query -p pkgver nvidia 2>/dev/null); nv=${nv#nvidia-}; nv=${nv%_*}
-        if [ -n "$nv" ] && ! flatpak info --system "org.freedesktop.Platform.GL.nvidia-${nv//./-}" >/dev/null 2>&1; then
-            sudo flatpak install -y --system flathub "org.freedesktop.Platform.GL.nvidia-${nv//./-}" || true
-        fi
-    fi
+    command -v flatpak >/dev/null 2>&1 && { flatpak update -y --user || true; }
 
     # Apps from GitHub releases or own forks that no package manager covers; each does nothing when current.
-    for b in rustdesk-update obsidian-update flameshot-update xfce4-notes-update millennium-update; do
+    for b in rustdesk-update obsidian-update localsend-update flameshot-update xfce4-notes-update millennium-update; do
         if command -v "$b" >/dev/null 2>&1; then "$b" || true; fi
     done
 }

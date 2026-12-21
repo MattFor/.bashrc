@@ -85,13 +85,13 @@ pkg install zoxide micro neovim bat fzf ripgrep w3m libxml2-utils curl jq rsync 
 
 Parts that assume Void machines:
 
-| Part                                    | Elsewhere                                                                                                                                       |
-|-----------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| `install`, `remove`, `removeoldkernels` | Defined only when `xbps-install` exists, so `install` stays coreutils' elsewhere                                                                |
-| `update`                                | Runs `xbps-install -Syu`, else an `update` command on `PATH`, then `rustup`, `flatpak`, nvm (Node 24) and `uv`; put your upgrade in `update`    |
-| `bt`, `virt` and their aliases          | Drive runit services (`/etc/sv`, `/var/service`, `sv`); on systemd start them with `systemctl` (`virt` starts the daemons itself without runit) |
-| `imgtxt`                                | Calls `tesseract-ocr`, Void's name for `tesseract`: `ln -s "$(command -v tesseract)" ~/.local/bin/tesseract-ocr`                                |
-| `a`                                     | Calls `audio-toggle`, my own script that switches between two audio devices; put yours on `PATH`                                                |
+| Part                                    | Elsewhere                                                                                                                                                                                          |
+|-----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `install`, `remove`, `removeoldkernels` | Defined only when `xbps-install` exists, so `install` stays coreutils' elsewhere                                                                                                                   |
+| `update`                                | Runs the `sudo` steps first (`xbps-install -Syu`, system `flatpak`), else an `update` command on `PATH`, then `rustup`, nvm (Node 24), `uv` and the user's `flatpak`; put your upgrade in `update` |
+| `bt`, `virt` and their aliases          | Drive runit services (`/etc/sv`, `/var/service`, `sv`); on systemd start them with `systemctl` (`virt` starts the daemons itself without runit)                                                    |
+| `imgtxt`                                | Calls `tesseract-ocr`, Void's name for `tesseract`: `ln -s "$(command -v tesseract)" ~/.local/bin/tesseract-ocr`                                                                                   |
+| `a`                                     | Calls `audio-toggle`, my own script that switches between two audio devices; put yours on `PATH`                                                                                                   |
 
 ## License
 
