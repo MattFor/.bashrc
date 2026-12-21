@@ -2114,7 +2114,7 @@ alias sandbox='firejail --private=. bash'
 
 # Obsolete
 alias prolog="setsid swipl-win & disown"
-alias rundockerdb='sudo docker start oracle-xe' # no docker group: it is root-equivalent
+alias rundockerdb='sudo docker start oracle-xe'
 
 # Pretty display
 if command -v dircolors >/dev/null 2>&1; then
