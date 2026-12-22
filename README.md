@@ -4,6 +4,8 @@
 
 My .bashrc for my Void Linux machines, with system, packaging, media and programming utilities.
 
+![Four terminals with the functions at work: kebabify, compress and peek; jumps by folder name, cc, tz and hash; c with a C++ file; gitgraph and gitdiff](docs/images/showcase.png)
+
 ## Features
 
 It's a pretty complex script, has all of my system, programming +more utilities. Maybe it will also be of use to someone else.  
