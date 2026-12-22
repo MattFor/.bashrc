@@ -176,7 +176,7 @@ yt() {
 
 reloadcaddy() {
     sudo caddy fmt --overwrite /etc/caddy/Caddyfile \
-        && sudo caddy validate --config /etc/caddy/Caddyfile \
+        && sudo -u caddy caddy validate --config /etc/caddy/Caddyfile \
         && sudo caddy reload --config /etc/caddy/Caddyfile
 }
 
