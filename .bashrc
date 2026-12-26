@@ -846,11 +846,12 @@ gitrepo() {
         return 1
     fi
 
-    git remote add origin "ssh://git@codeberg.org/${codeberg_user}/${repo}.git"
+    # origin fetches from GitHub, where merges happen, and pushes to both.
+    git remote add origin "git@github.com:${github_user}/${repo}.git"
     git remote add github "git@github.com:${github_user}/${repo}.git"
 
+    git remote set-url --push origin "git@github.com:${github_user}/${repo}.git"
     git remote set-url --add --push origin "ssh://git@codeberg.org/${codeberg_user}/${repo}.git"
-    git remote set-url --add --push origin "git@github.com:${github_user}/${repo}.git"
 
     echo "Configured remotes for ${repo}:"
     git remote -v
