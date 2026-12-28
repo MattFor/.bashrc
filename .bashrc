@@ -1629,6 +1629,8 @@ ai() {
 
 # skillmode (a script on PATH) picks the skill set every coding agent loads; complete its modes.
 command -v skillmode >/dev/null && complete -W "$(skillmode --modes)" skillmode
+command -v agent-accounts >/dev/null && complete -W "ls add rm login order enable disable status env exec dirs sync pick mark-exhausted clear which" agent-accounts
+command -v clanker >/dev/null && complete -W "claude agy codex copilot cursor vibe deepseek resume continue -a --account --pick-account" clanker
 
 ### Bluetooth
 
