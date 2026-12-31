@@ -20,6 +20,9 @@ s="$sync"
 # Terminal
 export TERM=xterm-256color
 
+# SSH logins get no runtime folder, and a tmux started there passes the gap on: GTK apps then mount ~/.gvfs.
+[[ -z $XDG_RUNTIME_DIR && -O /run/user/$UID ]] && export XDG_RUNTIME_DIR=/run/user/$UID
+
 # Load secrets as variables of this shell only: no command started from it inherits them.
 if [ -f "$HOME/.config/secrets/env" ]; then
     source "$HOME/.config/secrets/env"
@@ -594,16 +597,423 @@ EOF
     esac
 }
 
+# Re-render width-bound pagers (bat, glow, man) on SIGWINCH while keeping less open at the same line.
+_reflow_pager() {
+    local mode="$1" auto_quit="$2" code
+    shift 2
+    IFS= read -r -d '' code <<'PYEOF' || true
+import fcntl, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, time
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|.\x08")
+BAT_LINE_RE = re.compile(r"^\s*(\d+)\s*│")
+BAT_CONT_RE = re.compile(r"^\s+│")
+
+
+def strip_ansi(s):
+    return ANSI_RE.sub("", s)
+
+
+def get_winsize(fd):
+    try:
+        rows, cols, _, _ = struct.unpack("HHHH", fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8))
+        if rows > 0 and cols > 0:
+            return rows, cols
+    except OSError:
+        pass
+    return 24, 80
+
+
+def set_winsize(fd, rows, cols):
+    try:
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    except OSError:
+        pass
+
+
+def render(mode, cols, args, stdin_path, is_mandoc):
+    env = None
+    if mode == "bat":
+        cmd = ["bat", "--color=always", "--decorations=always", "--paging=never", f"--terminal-width={cols}", *args]
+    elif mode == "glow":
+        has_style = any(a in ("-s", "--style") or a.startswith("--style=") for a in args)
+        cmd = ["glow", *([] if has_style else ["-s", "dark"]), "-w", str(cols), *args]
+    elif mode == "man":
+        env = os.environ.copy()
+        env["MANPAGER"] = "cat"
+        env["PAGER"] = "cat"
+        env["MANWIDTH"] = str(cols)
+        cmd = ["man", "-O", f"width={cols}", *args] if is_mandoc else ["man", *args]
+    else:
+        raise ValueError(mode)
+    if stdin_path is not None:
+        with open(stdin_path, "rb") as sf:
+            p = subprocess.run(cmd, stdin=sf, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    else:
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    return p.returncode, p.stdout, p.stderr
+
+
+def find_target_line(old_lines, new_lines, old_top):
+    if old_top <= 1 or not old_lines or not new_lines:
+        return 1
+    idx = min(max(old_top - 1, 0), len(old_lines) - 1)
+    est = round((old_top - 1) * len(new_lines) / max(1, len(old_lines)))
+    src_num = None
+    for j in range(idx, max(-1, idx - 25), -1):
+        plain = strip_ansi(old_lines[j])
+        m = BAT_LINE_RE.match(plain)
+        if m:
+            src_num = m.group(1)
+            break
+        if not BAT_CONT_RE.match(plain):
+            break
+    if src_num is not None:
+        pat = re.compile(rf"^\s*{src_num}\s*│")
+        hits = [i for i, line in enumerate(new_lines) if pat.match(strip_ansi(line))]
+        if hits:
+            return min(hits, key=lambda i: abs(i - est)) + 1
+    anchor = ""
+    for j in range(idx, min(len(old_lines), idx + 5)):
+        words = strip_ansi(old_lines[j]).split()
+        if len(words) >= 2:
+            anchor = " ".join(words[:3])
+            break
+    if anchor:
+        lo, hi = max(0, est - 80), min(len(new_lines), est + 80)
+        hits = [i for i in range(lo, hi) if anchor in " ".join(strip_ansi(new_lines[i]).split())]
+        if hits:
+            return min(hits, key=lambda i: abs(i - est)) + 1
+    return max(1, min(len(new_lines), est + 1))
+
+
+def main():
+    mode, auto_quit, args = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
+    is_mandoc = False
+    if mode == "man":
+        is_mandoc = subprocess.run(["man", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0
+
+    td = tempfile.mkdtemp(prefix="reflow-")
+    stdin_path = tty_fd = saved_tcattr = child_pid = mfd = None
+    own_tty = False
+    child_reaped = [False]
+
+    def on_term(_sig, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGHUP, on_term)
+
+    try:
+        if not sys.stdin.isatty():
+            stdin_path = os.path.join(td, "in")
+            with open(stdin_path, "wb") as sf:
+                shutil.copyfileobj(sys.stdin.buffer, sf)
+            try:
+                tty_fd = os.open("/dev/tty", os.O_RDWR)
+                own_tty = True
+            except OSError:
+                tty_fd = None
+        else:
+            tty_fd = sys.stdin.fileno()
+
+        rows, cols = get_winsize(tty_fd if tty_fd is not None else sys.stdout.fileno())
+        rc, out, err = render(mode, cols, args, stdin_path, is_mandoc)
+        if rc != 0:
+            if out:
+                os.write(1, out)
+            if err:
+                os.write(2, err)
+            sys.exit(rc)
+        if not out:
+            if err:
+                os.write(2, err)
+            sys.exit(0)
+        if tty_fd is None or (auto_quit and out.count(b"\n") < rows):
+            os.write(1, out)
+            sys.exit(0)
+
+        rf = os.path.join(td, "_")
+        with open(rf, "wb") as f:
+            f.write(out)
+        cur_lines = out.decode("utf-8", "replace").splitlines()
+        cur_rows, cur_cols = rows, cols
+        winch_at = [0.0]
+        child_stopped = [False]
+
+        def on_winch(_sig, _frame):
+            winch_at[0] = time.monotonic()
+
+        def on_chld(_sig, _frame):
+            if child_pid is None or child_reaped[0]:
+                return
+            try:
+                p, st = os.waitpid(child_pid, os.WNOHANG | os.WUNTRACED)
+                if p == child_pid:
+                    if os.WIFSTOPPED(st):
+                        child_stopped[0] = True
+                    else:
+                        child_reaped[0] = True
+            except ChildProcessError:
+                child_reaped[0] = True
+
+        signal.signal(signal.SIGWINCH, on_winch)
+        signal.signal(signal.SIGCHLD, on_chld)
+
+        child_pid, mfd = pty.fork()
+        if child_pid == 0:
+            os.chdir(td)
+            os.execvp("less", ["less", "-R", "-K", "-+F", "-Ps?e(END)::", "_"])
+
+        set_winsize(mfd, cur_rows, cur_cols)
+        saved_tcattr = termios.tcgetattr(tty_fd)
+        raw = termios.tcgetattr(tty_fd)
+        raw[0] &= ~(termios.IGNBRK | termios.BRKINT | termios.PARMRK | termios.ISTRIP | termios.INLCR | termios.IGNCR | termios.ICRNL | termios.IXON)
+        raw[1] &= ~termios.OPOST
+        raw[2] &= ~(termios.CSIZE | termios.PARENB)
+        raw[2] |= termios.CS8
+        raw[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON | termios.ISIG | termios.IEXTEN)
+        raw[6][termios.VMIN] = 1
+        raw[6][termios.VTIME] = 0
+        termios.tcsetattr(tty_fd, termios.TCSADRAIN, raw)
+
+        def query_top_line():
+            while True:
+                r, _, _ = select.select([mfd], [], [], 0.01)
+                if not r:
+                    break
+                try:
+                    d = os.read(mfd, 16384)
+                    if not d:
+                        return 1
+                    os.write(1, d)
+                except OSError:
+                    return 1
+            os.write(mfd, b"=")
+            buf = b""
+            deadline = time.monotonic() + 0.25
+            while time.monotonic() < deadline:
+                r, _, _ = select.select([mfd], [], [], 0.04)
+                if not r:
+                    if buf:
+                        break
+                    continue
+                try:
+                    d = os.read(mfd, 16384)
+                    if not d:
+                        break
+                    buf += d
+                    plain = strip_ansi(buf.decode("utf-8", "replace"))
+                    if "lines " in plain or "(press RETURN)" in plain or "byte " in plain:
+                        r2, _, _ = select.select([mfd], [], [], 0.02)
+                        if r2:
+                            buf += os.read(mfd, 16384)
+                        break
+                except OSError:
+                    break
+            plain = strip_ansi(buf.decode("utf-8", "replace"))
+            if "(press RETURN)" in plain:
+                os.write(mfd, b"\r")
+                r3, _, _ = select.select([mfd], [], [], 0.05)
+                if r3:
+                    try:
+                        os.read(mfd, 16384)
+                    except OSError:
+                        pass
+            m = re.search(r"lines\s+(\d+)-", plain)
+            return int(m.group(1)) if m else 1
+
+        def do_reflow(new_rows, new_cols):
+            nonlocal cur_lines, cur_rows, cur_cols
+            set_winsize(mfd, new_rows, new_cols)
+            cur_rows, cur_cols = new_rows, new_cols
+            time.sleep(0.03)
+            old_top = query_top_line()
+            rc2, new_out, _ = render(mode, new_cols, args, stdin_path, is_mandoc)
+            if rc2 != 0 or not new_out:
+                return
+            new_lines = new_out.decode("utf-8", "replace").splitlines()
+            tgt = find_target_line(cur_lines, new_lines, old_top)
+            with open(rf, "wb") as f:
+                f.write(new_out)
+            cur_lines = new_lines
+            os.write(mfd, f"R{tgt}g".encode())
+
+        while True:
+            if child_stopped[0]:
+                child_stopped[0] = False
+                termios.tcsetattr(tty_fd, termios.TCSADRAIN, saved_tcattr)
+                os.kill(os.getpid(), signal.SIGSTOP)
+                termios.tcsetattr(tty_fd, termios.TCSADRAIN, raw)
+                try:
+                    os.kill(child_pid, signal.SIGCONT)
+                except OSError:
+                    break
+                winch_at[0] = time.monotonic()
+
+            try:
+                rlist, _, _ = select.select([tty_fd, mfd], [], [], 0.04 if winch_at[0] else 0.5)
+            except InterruptedError:
+                continue
+
+            if mfd in rlist:
+                try:
+                    data = os.read(mfd, 32768)
+                except OSError:
+                    break
+                if not data:
+                    break
+                os.write(1, data)
+
+            if tty_fd in rlist:
+                try:
+                    data = os.read(tty_fd, 4096)
+                except OSError:
+                    break
+                if not data:
+                    break
+                os.write(mfd, data)
+
+            if winch_at[0] and (time.monotonic() - winch_at[0] >= 0.06):
+                winch_at[0] = 0.0
+                nr, nc = get_winsize(tty_fd)
+                if nc == cur_cols:
+                    if nr != cur_rows:
+                        set_winsize(mfd, nr, nc)
+                        cur_rows = nr
+                else:
+                    do_reflow(nr, nc)
+    finally:
+        if saved_tcattr is not None and tty_fd is not None:
+            try:
+                termios.tcsetattr(tty_fd, termios.TCSADRAIN, saved_tcattr)
+            except OSError:
+                pass
+        if mfd is not None:
+            try:
+                os.close(mfd)
+            except OSError:
+                pass
+        if child_pid is not None and not child_reaped[0]:
+            try:
+                os.kill(child_pid, signal.SIGTERM)
+            except OSError:
+                pass
+            try:
+                os.waitpid(child_pid, 0)
+            except ChildProcessError:
+                pass
+        if own_tty and tty_fd is not None:
+            try:
+                os.close(tty_fd)
+            except OSError:
+                pass
+        shutil.rmtree(td, ignore_errors=True)
+
+
+main()
+PYEOF
+    python3 -c "$code" "$mode" "$auto_quit" "$@"
+}
+
+bat() {
+    if [[ $- != *i* || ! -t 1 || "${BAT_PAGING:-}" == "never" || -n "${BAT_PAGER:-}" ]] \
+        || ! command -v python3 >/dev/null 2>&1 || ! command -v less >/dev/null 2>&1; then
+        command bat "$@"
+        return
+    fi
+
+    local auto_quit=1 arg next_paging=0
+    [[ "${BAT_PAGING:-}" == "always" ]] && auto_quit=0
+    [[ "${1:-}" == "cache" ]] && { command bat "$@"; return; }
+
+    for arg in "$@"; do
+        if [[ $next_paging -eq 1 ]]; then
+            next_paging=0
+            case "$arg" in
+                never) command bat "$@"; return ;;
+                always) auto_quit=0 ;;
+            esac
+            continue
+        fi
+        case "$arg" in
+            --) break ;;
+            --paging) next_paging=1 ;;
+            --paging=always) auto_quit=0 ;;
+            --paging=never | -P | -pp | -ppp | -h | --help | -V | --version | -L | --list-languages | --list-themes | --diagnostic | --completion | --completion=* | -u | --unbuffered | --pager | --pager=* | --terminal-width | --terminal-width=* | --acknowledgements)
+                command bat "$@"
+                return
+                ;;
+        esac
+    done
+
+    _reflow_pager bat "$auto_quit" "$@"
+}
+
+man() {
+    if [[ $- != *i* || ! -t 1 || $# -eq 0 ]] \
+        || ! command -v python3 >/dev/null 2>&1 || ! command -v less >/dev/null 2>&1; then
+        command man "$@"
+        return
+    fi
+
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            --) break ;;
+            -h | --help | -k | --apropos | -f | --whatis | -w | -W | --where | -a | -l | -c | -T | -T* | -O | -O* | -K | -V | --version)
+                command man "$@"
+                return
+                ;;
+        esac
+    done
+
+    _reflow_pager man 0 "$@"
+}
+
 md() {
     local args=("$@")
 
     [ $# -gt 0 ] || [ -t 0 ] || args=(-)
 
-    if [ -t 1 ]; then
-        glow -p "${args[@]}"
-    else
+    if [ ! -t 1 ]; then
         glow "${args[@]}"
+        return
     fi
+
+    if [ ${#args[@]} -eq 0 ] || ! command -v python3 >/dev/null 2>&1 || ! command -v less >/dev/null 2>&1; then
+        glow -p "${args[@]}"
+        return
+    fi
+
+    local -a pass=()
+    local arg
+    for arg in "${args[@]}"; do
+        case "$arg" in
+            -p | --pager) continue ;;
+            -h | --help | -v | --version | -t | --tui | completion | config | help)
+                glow "${args[@]}"
+                return
+                ;;
+            -w | --width | --width=*)
+                glow -p "${args[@]}"
+                return
+                ;;
+            *)
+                if [ -d "$arg" ]; then
+                    glow -p "${args[@]}"
+                    return
+                fi
+                pass+=("$arg")
+                ;;
+        esac
+    done
+
+    if [ ${#pass[@]} -eq 0 ]; then
+        glow -p "${args[@]}"
+        return
+    fi
+
+    _reflow_pager glow 0 "${pass[@]}"
 }
 
 peek() {
@@ -2172,6 +2582,13 @@ PS1='\[\e[1;37m\][\u@\h \[\e[90m\]$(_short_path)\[\e[0m\]\[\e[1;37m\]]\[\e[0m\]\
 
 export EDITOR=micro
 export VISUAL=micro
+
+# Keep less on the alternate screen (no -X) so mouse wheel scrolling works in bat, less, git, man and glow.
+if command -v less >/dev/null 2>&1; then
+    export PAGER="${PAGER:-less}"
+    export LESS="${LESS:--R}"
+    export GIT_PAGER="${GIT_PAGER:-less -RF}"
+fi
 
 # Zoxide
 eval "$(zoxide init bash)" 2>/dev/null || true
