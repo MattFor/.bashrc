@@ -134,7 +134,7 @@ update() {
     command -v flatpak >/dev/null 2>&1 && { flatpak update -y --user || true; }
 
     # Apps from GitHub releases or own forks that no package manager covers; each does nothing when current.
-    for b in rustdesk-update obsidian-update localsend-update flameshot-update xfce4-notes-update millennium-update; do
+    for b in rustdesk-update obsidian-update localsend-update flameshot-update xfce4-notes-update millennium-update odysseus-update; do
         if command -v "$b" >/dev/null 2>&1; then "$b" || true; fi
     done
 }
@@ -2628,6 +2628,8 @@ shopt -s autocd
 
 # Created by `pipx` on 2026-03-23 13:01:31
 export PATH="$HOME/.local/bin:$PATH"
+# Ollama skips integrated GPUs by default; the laptop has only one, and it beats the CPU (no effect without one).
+export OLLAMA_IGPU_ENABLE=1
 # Never run scripts straight from ~/syncthing (no PATH entry, no symlinks into it): on the phone
 # it is Android shared storage, which any app with "All files access" can write, and Syncthing
 # carries those edits to every machine. Copy a script into ~/.local/bin after reading it.
