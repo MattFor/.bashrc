@@ -2348,6 +2348,7 @@ alias ..='z ..'
 alias ...='z ../..'
 alias ....='z ../../..'
 alias .....='z ../../../..'
+alias zz='zi'
 
 alias r='bat'
 alias e='nvim'
